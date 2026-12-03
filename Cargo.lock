@@ -1024,7 +1024,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "patcher"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "base64",
  "crc32fast",
@@ -1044,7 +1044,7 @@ dependencies = [
 
 [[package]]
 name = "patcher-web"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "getrandom 0.2.17",
  "js-sys",
@@ -1055,7 +1055,7 @@ dependencies = [
 
 [[package]]
 name = "phoenix-hook"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "flub",
  "iced-x86",
@@ -1066,7 +1066,7 @@ dependencies = [
 
 [[package]]
 name = "phoenix-inject"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "crc32fast",
  "misstep",
@@ -1074,7 +1074,7 @@ dependencies = [
 
 [[package]]
 name = "phoenix-loader"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "android_logger",
  "base64",
@@ -1091,7 +1091,7 @@ dependencies = [
 
 [[package]]
 name = "phoenix-runtime"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "crc32fast",
  "flub",
@@ -1113,7 +1113,7 @@ dependencies = [
 
 [[package]]
 name = "phoenix-runtime-desktop"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "crc32fast",
  "flub",
@@ -1131,7 +1131,7 @@ dependencies = [
 
 [[package]]
 name = "phoenix-runtime-mobile"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "base64",
  "flub",
@@ -1153,7 +1153,7 @@ dependencies = [
 
 [[package]]
 name = "phoenix-sigs"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "flub",
  "iced-x86",
@@ -1165,7 +1165,7 @@ dependencies = [
 
 [[package]]
 name = "phoenix-themes"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "serde",
  "serde_json",
@@ -1173,7 +1173,7 @@ dependencies = [
 
 [[package]]
 name = "phoenix-ui-desktop"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "flub",
  "log",
@@ -1181,7 +1181,7 @@ dependencies = [
 
 [[package]]
 name = "phoenix-ui-mobile"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "flub",
  "phoenix-wire",
@@ -1191,7 +1191,7 @@ dependencies = [
 
 [[package]]
 name = "phoenix-wire"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "flub",
 ]
@@ -1231,7 +1231,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plugin-pack"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "misstep",
  "serde",
@@ -1634,7 +1634,7 @@ dependencies = [
 
 [[package]]
 name = "sigscan"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "misstep",
  "phoenix-hook",
@@ -1686,7 +1686,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "stand-in"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "phoenix-sigs",
  "serde",
@@ -1695,7 +1695,7 @@ dependencies = [
 
 [[package]]
 name = "stand-in-demo"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "libc",
  "misstep",
@@ -1709,7 +1709,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sunbird-sdk"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "sunbird-sdk-macros",
  "talc",
@@ -1718,7 +1718,7 @@ dependencies = [
 
 [[package]]
 name = "sunbird-sdk-macros"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "proc-macro2",
  "quote",
