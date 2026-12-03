@@ -29,7 +29,7 @@ version = "0.6.7"
 
 [workspace.dependencies]
 android_logger          = { default-features = false, version = "0.15" }
-base64                  = "0.22"
+base64                  = "0.23"
 crc32fast               = "1"
 flub                    = "0.1"
 futures                 = { default-features = false, features = [ "async-await", "executor", "std" ], version = "0.3" }
