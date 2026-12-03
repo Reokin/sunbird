@@ -5,7 +5,9 @@ use crate::{
    index::{
       Index,
       Isa,
+      Native,
       Op,
+      Step,
       Value,
       flow::{
          Regs,
@@ -37,9 +39,10 @@ pub fn composer_buttons(ix: &Index<'_>) -> Found<usize> {
 /// After the `gift-button.wrap` id, the button's block stores `Some` (`1`) in
 /// an `Option` and jumps past the `None` store, a zero stored to the stack
 /// (build 2383 reloads a register between the store and the jump). The first
-/// branch to just before that store skips the button. On x86 it is a `jne
-/// rel32`, patched to `nop; jmp` with the same displacement, its two opcode
-/// bytes in one word so the rewrite is one atomic store.
+/// branch to just before that store skips the button, or a consecutive guard
+/// branch to the same target when the first cannot be patched in one word. On
+/// x86 it is a `jcc rel32`, patched to `nop; jmp` with the same displacement,
+/// its two opcode bytes in one word so the rewrite is one atomic store.
 pub fn composer_gift(ix: &Index<'_>) -> Found<CodePatch> {
    /// How many steps after the id the `Some` store comes.
    const BLOCK: usize = 128;
@@ -113,20 +116,63 @@ pub fn composer_gift(ix: &Index<'_>) -> Found<CodePatch> {
       })
       .map(|index| steps[index].at)
       .ok_or_else(|| format!("gift button jumps to {after:#x}, after no None store"))?;
-   let (site, target) = steps
+   let (first, target) = steps
       .iter()
-      .take_while(|step| step.at < none)
-      .find_map(|step| {
+      .enumerate()
+      .take_while(|(_, step)| step.at < none)
+      .find_map(|(index, step)| {
          match step.op {
             Op::Branch(target) if (none.saturating_sub(SKIP)..=none).contains(&target) => {
-               Some((step.at, target))
+               Some((index, target))
             },
             _ => None,
          }
       })
       .ok_or_else(|| format!("no branch skips the gift button before {none:#x}"))?;
+   skip_patch(ix, &steps, first, target, none)
+}
+
+/// Patches the guard branch at `steps[first]` to jump unconditionally to
+/// `target`, or a following guard branch to the same `target` when the first
+/// cannot be patched in one word and only side-effect-free checks without
+/// incoming jumps sit between them.
+fn skip_patch(
+   ix: &Index<'_>,
+   steps: &[Step],
+   first: usize,
+   target: usize,
+   none: usize,
+) -> Found<CodePatch> {
+   let mut err = match patch_branch(ix, steps[first].at, target) {
+      Ok(patch) => return Ok(patch),
+      Err(err) => err,
+   };
+   let targeted = |at: usize| {
+      steps
+         .iter()
+         .any(|step| matches!(step.op, Op::Branch(to) | Op::Jump(to) if to == at))
+   };
+   for step in steps[first + 1..].iter().take_while(|step| step.at < none) {
+      if targeted(step.at) {
+         break;
+      }
+      if step.op == Op::Branch(target) {
+         match patch_branch(ix, step.at, target) {
+            Ok(patch) => return Ok(patch),
+            Err(next) => err = next,
+         }
+      } else if !is_pure_check(step) {
+         break;
+      }
+   }
+   Err(err)
+}
+
+/// A patch rewriting the conditional branch at `site` into an unconditional
+/// jump to `target` in one aligned word.
+fn patch_branch(ix: &Index<'_>, site: usize, target: usize) -> Found<CodePatch> {
    if let Isa::X86_64 { .. } = ix.isa {
-      if ix.image.read(site, 2) != Some(&[0x0F, 0x85][..]) || site % 8 == 7 {
+      if !matches!(ix.image.read(site, 2), Some(&[0x0F, 0x80..=0x8F])) || site % 8 == 7 {
          return Err(format!(
             "the gift button branch at {site:#x} is no patchable jne"
          ));
@@ -144,4 +190,33 @@ pub fn composer_gift(ix: &Index<'_>) -> Found<CodePatch> {
    )]
    let jump = 0x1400_0000 | (((delta >> 2) as u32) & 0x03FF_FFFF);
    CodePatch::at(ix, site, &jump.to_le_bytes())
+}
+
+/// Whether `step` only reads or compares without memory writes, stack moves, or
+/// control flow, so falling through it to a second guard branch has no effect.
+const fn is_pure_check(step: &Step) -> bool {
+   if step.writeback.is_some() {
+      return false;
+   }
+   match step.op {
+      Op::Load { .. }
+      | Op::LoadIndexed { .. }
+      | Op::LoadPair { .. }
+      | Op::Global { store: false, .. }
+      | Op::Addr { .. }
+      | Op::Offset { .. }
+      | Op::Imm { .. }
+      | Op::Move { .. }
+      | Op::Cmp { .. }
+      | Op::CmpMem { .. }
+      | Op::TestMem { .. } => true,
+      Op::Other => {
+         step.writes == 0
+            && matches!(
+               step.native,
+               Native::X86(iced_x86::Mnemonic::Test | iced_x86::Mnemonic::Cmp)
+            )
+      },
+      _ => false,
+   }
 }
