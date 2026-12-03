@@ -8,10 +8,12 @@ use crate::{
       Isa,
       Op,
       Reg,
+      Step,
       Value,
       flow,
    },
    locate::{
+      clears,
       entry_hookable,
       stack_arity,
    },
@@ -336,30 +338,120 @@ fn badge_call<'ix>(ix: &'ix Index<'ix>, id: &[u8]) -> Found<(Func<'ix>, usize, u
    Ok((list, site, badge))
 }
 
+#[derive(Clone, Copy)]
+enum Place {
+   Reg(Reg),
+   Slot { base: Reg, offset: isize },
+}
+
 /// Follows the count argument of the call at `site` in `list` back through
-/// register copies to the call that returned it.
+/// register copies and stack spills to the call that returned it.
 fn count_source(ix: &Index<'_>, list: &Func<'_>, site: usize) -> Found<usize> {
-   let mut reg = ix.isa.slot_arg(2).ok_or("no count argument register")?;
+   let mut place = Place::Reg(ix.isa.slot_arg(2).ok_or("no count argument register")?);
    let steps = list.steps();
    let before = steps.partition_point(|step| step.at < site);
    for step in steps[..before].iter().rev() {
-      match step.op {
-         Op::Move { dst, src } if dst == reg => reg = src,
-         Op::Call(target) if reg == ix.isa.ret() => {
-            if let Some(callee) = list.through_outlined(target) {
-               return Ok(callee);
+      match place {
+         Place::Reg(reg) => {
+            match step.op {
+               Op::Move { dst, src } if dst == reg => place = Place::Reg(src),
+               Op::Load {
+                  reg: dst,
+                  base,
+                  offset,
+                  ..
+               } if dst == reg => {
+                  place = Place::Slot { base, offset };
+               },
+               Op::LoadPair {
+                  regs: [first, second],
+                  base,
+                  offset,
+                  size,
+               } if first == reg || second == reg => {
+                  let offset = offset + if first == reg { 0 } else { isize::from(size) };
+                  place = Place::Slot { base, offset };
+               },
+               Op::Call(target) if reg == ix.isa.ret() => {
+                  if let Some(callee) = list.through_outlined(target) {
+                     return Ok(callee);
+                  }
+               },
+               _ if flow::calls(step) && ix.isa.caller_saved() & 1 << reg != 0 => {
+                  return Err(format!("a call at {:#x} clobbers the count", step.at));
+               },
+               _ if step.writes & 1 << reg != 0 => {
+                  return Err(format!("the count at {:#x} is no call's result", step.at));
+               },
+               _ => {},
             }
          },
-         Op::Call(_) if ix.isa.caller_saved() & 1 << reg != 0 => {
-            return Err(format!("a call at {:#x} clobbers the count", step.at));
+         Place::Slot { base, offset } => {
+            place = step_slot(ix, step, base, offset)?;
          },
-         _ if step.writes & 1 << reg != 0 => {
-            return Err(format!("the count at {:#x} is no call's result", step.at));
-         },
-         _ => {},
       }
    }
    Err(format!("the badge call at {site:#x} has no count source"))
+}
+
+/// Steps backward across `step` while tracking a spilled count at `[base + offset]`.
+fn step_slot(ix: &Index<'_>, step: &Step, base: Reg, mut offset: isize) -> Found<Place> {
+   if let Some((reg, by)) = step.writeback
+      && reg == base
+   {
+      offset += by;
+   }
+   match step.op {
+      Op::Store {
+         value: Value::Reg(src),
+         base: store_base,
+         offset: store_offset,
+         ..
+      } if store_base == base && store_offset == offset => Ok(Place::Reg(src)),
+      Op::Store {
+         value: Value::Imm(_),
+         base: store_base,
+         offset: store_offset,
+         ..
+      } if store_base == base && store_offset == offset => {
+         Err(format!("the count at {:#x} is no call's result", step.at))
+      },
+      Op::StorePair {
+         values: [first, second],
+         base: store_base,
+         offset: store_offset,
+         size,
+      } if store_base == base
+         && (store_offset == offset || store_offset + isize::from(size) == offset) =>
+      {
+         Ok(Place::Reg(if store_offset == offset {
+            first
+         } else {
+            second
+         }))
+      },
+      Op::Offset {
+         reg,
+         base: src_base,
+         offset: by,
+      } if reg == base => {
+         Ok(Place::Slot {
+            base:   src_base,
+            offset: offset + by,
+         })
+      },
+      Op::Move { dst, src } if dst == base => Ok(Place::Slot { base: src, offset }),
+      _ if clears(ix, step).is_some_and(|(b, off, _)| b == base && off == offset) => {
+         Err(format!("the count at {:#x} is no call's result", step.at))
+      },
+      _ if flow::calls(step) && base != ix.isa.sp() && ix.isa.caller_saved() & 1 << base != 0 => {
+         Err(format!("a call at {:#x} clobbers the count base", step.at))
+      },
+      _ if step.writes & 1 << base != 0 => {
+         Err(format!("the count base at {:#x} is rewritten", step.at))
+      },
+      _ => Ok(Place::Slot { base, offset }),
+   }
 }
 
 /// The one call `friend_requests` passes its store to, which counts the game
