@@ -26,6 +26,9 @@ use crate::{
 const EXPIRY: u64 = 14 * 86_400_000;
 /// 7 days in milliseconds, when the nag starts.
 const NAG: u64 = 7 * 86_400_000;
+/// `BuildExpiryState::Expired`'s tag, separating `state` from
+/// `next_transition_at`'s `Option<u64>` (which only returns 0 and 1).
+const EXPIRED: u64 = 2;
 /// The release channel the function dispatches on first, `+0x11` or `+0x12`
 /// on the newer struct.
 const CHANNEL: [isize; 2] = [0x11, 0x12];
@@ -113,9 +116,11 @@ fn expiry(ix: &Index<'_>, func: &Func<'_>) -> Option<BuildExpiry> {
       return None;
    }
    let slot = ix.isa.slot()?;
+   let ret = ix.isa.ret();
    let mut tails = Vec::new();
+   let mut expired = Expired::default();
    flow::walk(ix.isa, &steps, |at, step, regs| {
-      let zero = match step.op {
+      match step.op {
          Op::Store {
             value,
             base,
@@ -123,16 +128,30 @@ fn expiry(ix: &Index<'_>, func: &Func<'_>) -> Option<BuildExpiry> {
             size: 4,
          } if base == slot => {
             match value {
-               Value::Imm(value) => value == 0,
+               Value::Imm(0) => tails.push(at),
+               Value::Imm(EXPIRED) => expired.stores = true,
                Value::Reg(reg) => {
-                  ix.isa.zero() == Some(reg) || regs[usize::from(reg)] == Val::Imm(0)
+                  if ix.isa.zero() == Some(reg) || regs[usize::from(reg)] == Val::Imm(0) {
+                     tails.push(at);
+                  } else if regs[usize::from(reg)] == Val::Imm(EXPIRED) {
+                     expired.stores = true;
+                  }
                },
+               Value::Imm(_) => {},
             }
          },
-         _ => false,
-      };
-      if zero {
-         tails.push(at);
+         Op::Ret if regs[usize::from(ret)] == Val::Imm(EXPIRED) => expired.returns = true,
+         Op::Branch(target) | Op::Jump(target) => {
+            let carried = regs
+               .iter()
+               .enumerate()
+               .filter(|&(_, &val)| val == Val::Imm(EXPIRED))
+               .fold(0_u32, |mask, (reg, _)| mask | 1 << reg);
+            if carried != 0 {
+               expired.trace_target(ix.isa, &steps, target, slot, ret, carried);
+            }
+         },
+         _ => {},
       }
    });
    let zero = ix.isa.zero();
@@ -144,6 +163,9 @@ fn expiry(ix: &Index<'_>, func: &Func<'_>) -> Option<BuildExpiry> {
       _ => 0,
    };
    let in_register = || {
+      if !expired.returns {
+         return None;
+      }
       if frame > 0 {
          let site = steps[frame - 1].at + usize::from(steps[frame - 1].len);
          return steps.windows(3).find_map(|three| {
@@ -161,7 +183,11 @@ fn expiry(ix: &Index<'_>, func: &Func<'_>) -> Option<BuildExpiry> {
             .then(|| (None, pair[0].at, usize::from(pair[0].len) + usize::from(pair[1].len)))
       })
    };
-   let found = tails.into_iter().find_map(|at| tail(&steps, at, slot, zero)).or_else(in_register);
+   let found = expired
+      .stores
+      .then(|| tails.into_iter().find_map(|at| tail(&steps, at, slot, zero)))
+      .flatten()
+      .or_else(in_register);
    found.map(|(site, tail, len)| {
       BuildExpiry {
          state: site.unwrap_or(func.start),
@@ -169,6 +195,78 @@ fn expiry(ix: &Index<'_>, func: &Func<'_>) -> Option<BuildExpiry> {
          len,
       }
    })
+}
+
+/// Whether the [`EXPIRED`] tag reaches a return-slot store or `ret`.
+#[derive(Default)]
+struct Expired {
+   stores:  bool,
+   returns: bool,
+}
+
+impl Expired {
+   /// Traces registers carrying [`EXPIRED`] into a shared tail block at
+   /// `target`, where `flow::walk`'s meet can drop the constant.
+   fn trace_target(
+      &mut self,
+      isa: Isa,
+      steps: &[Step],
+      target: usize,
+      slot: u8,
+      ret: u8,
+      mut carried: u32,
+   ) {
+      let Ok(start) = steps.binary_search_by_key(&target, |step| step.at) else {
+         return;
+      };
+      let mut slot_live = true;
+      for step in &steps[start..] {
+         if carried == 0 {
+            break;
+         }
+         match step.op {
+            Op::Store {
+               value: Value::Reg(reg),
+               base,
+               offset: 0,
+               size: 4,
+            } if slot_live && base == slot && carried & 1 << reg != 0 => self.stores = true,
+            Op::Ret => {
+               if carried & 1 << ret != 0 {
+                  self.returns = true;
+               }
+               break;
+            },
+            Op::Jump(_) | Op::Branch(_) => break,
+            _ if flow::jumps_away(step) => break,
+            _ => {},
+         }
+         if let Op::Move { dst, src } = step.op {
+            let holds = carried & 1 << src != 0;
+            carried &= !(step.writes | 1 << dst);
+            if holds {
+               carried |= 1 << dst;
+            }
+         } else {
+            carried &= !step.writes;
+         }
+         if step.writes & 1 << slot != 0 {
+            slot_live = false;
+         }
+         if let Some((reg, _)) = step.writeback {
+            carried &= !(1 << reg);
+            if reg == slot {
+               slot_live = false;
+            }
+         }
+         if flow::calls(step) {
+            carried &= !isa.caller_saved();
+            if isa.caller_saved() & 1 << slot != 0 {
+               slot_live = false;
+            }
+         }
+      }
+   }
 }
 
 /// The tail around the zero store at `steps[at]`: the zeroing of its register

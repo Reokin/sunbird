@@ -97,7 +97,7 @@ pub(crate) const fn calls(step: &Step) -> bool {
 
 /// An indirect jump, a jump table or a tail call through a register, which
 /// [`Op`] leaves as [`Op::Other`].
-const fn jumps_away(step: &Step) -> bool {
+pub(crate) const fn jumps_away(step: &Step) -> bool {
    match step.native {
       #[cfg(desktop_locators)]
       Native::X86(iced_x86::Mnemonic::Jmp) => matches!(step.op, Op::Other),
